@@ -1,0 +1,124 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
+  <title>Earth Spoofer</title>
+  <style>
+    * { box-sizing: border-box; margin: 0; padding: 0; font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif; }
+    body { background: #03060d; color: #fff; overflow: hidden; height: 100vh; width: 100vw; }
+    #globeViz { position: absolute; inset: 0; }
+    .top-bar { position: absolute; top: 18px; left: 16px; right: 16px; z-index: 10; display: flex; flex-direction: column; gap: 8px; }
+    .search-box { display: flex; background: rgba(18, 24, 38, 0.88); backdrop-filter: blur(14px); border: 1px solid rgba(255,255,255,0.14); border-radius: 26px; padding: 6px 14px; align-items: center; }
+    .search-box input { flex: 1; background: transparent; border: none; color: #fff; font-size: 15px; outline: none; padding: 8px 4px; }
+    .search-box button { background: #2979ff; border: none; color: #fff; padding: 8px 16px; border-radius: 20px; font-weight: 600; font-size: 13px; }
+    .results { background: rgba(18, 24, 38, 0.95); border-radius: 18px; overflow: hidden; border: 1px solid rgba(255,255,255,0.12); display: none; }
+    .result-item { padding: 12px 16px; border-bottom: 1px solid rgba(255,255,255,0.08); font-size: 14px; }
+    .bottom-card { position: absolute; bottom: 20px; left: 16px; right: 16px; z-index: 10; background: rgba(18, 24, 38, 0.9); backdrop-filter: blur(16px); border: 1px solid rgba(255,255,255,0.14); border-radius: 28px; padding: 18px; }
+    .loc-title { font-size: 17px; font-weight: 700; margin-bottom: 4px; }
+    .loc-coords { font-size: 13px; color: #90caf9; font-family: monospace; margin-bottom: 14px; }
+    .controls-row { display: flex; gap: 10px; align-items: center; }
+    .btn-spoof { flex: 1; height: 50px; border-radius: 25px; border: none; font-size: 15px; font-weight: 700; color: #fff; background: #00c853; transition: 0.2s; }
+    .btn-spoof.active { background: #ff1744; }
+    .dpad { display: grid; grid-template-columns: repeat(3, 34px); grid-template-rows: repeat(2, 34px); gap: 4px; }
+    .dpad button { background: rgba(255,255,255,0.12); border: none; border-radius: 10px; color: #fff; font-weight: bold; }
+  </style>
+  <script src="https://cdn.jsdelivr.net/npm/globe.gl@2.46.2/dist/globe.gl.min.js"></script>
+</head>
+<body>
+  <div id="globeViz"></div>
+
+  <div class="top-bar">
+    <div class="search-box">
+      <input id="searchInput" type="text" placeholder="Search city, country, or landmark..." />
+      <button onclick="searchPlace()">Go</button>
+    </div>
+    <div id="resultsList" class="results"></div>
+  </div>
+
+  <div class="bottom-card">
+    <div class="loc-title" id="placeName">San Francisco, CA</div>
+    <div class="loc-coords" id="coordsText">37.77490, -122.41940</div>
+    <div class="controls-row">
+      <button id="spoofBtn" class="btn-spoof" onclick="toggleSpoof()">Start Spoofing Location</button>
+      <div class="dpad">
+        <div></div><button onclick="nudge(0.002, 0)">▲</button><div></div>
+        <button onclick="nudge(0, -0.002)">◀</button><button onclick="nudge(-0.002, 0)">▼</button><button onclick="nudge(0, 0.002)">▶</button>
+      </div>
+    </div>
+  </div>
+
+  <script>
+    let currentLat = 37.7749;
+    let currentLng = -122.4194;
+    let spoofing = false;
+
+    const world = Globe()(document.getElementById('globeViz'))
+      .globeImageUrl('https://unpkg.com/three-globe/example/img/earth-blue-marble.jpg')
+      .bumpImageUrl('https://unpkg.com/three-globe/example/img/earth-topology.png')
+      .backgroundImageUrl('https://unpkg.com/three-globe/example/img/night-sky.png')
+      .atmosphereColor('#3a86ff')
+      .atmosphereAltitude(0.22)
+      .ringColor(() => '#00e676')
+      .ringMaxRadius(4)
+      .ringPropagationSpeed(2.5)
+      .ringRepeatPeriod(900)
+      .onGlobeClick(({ lat, lng }) => {
+        flyToLocation(lat, lng, 'Pinned Location', 1.4);
+      });
+
+    function flyToLocation(lat, lng, name, altitude = 1.2) {
+      currentLat = lat;
+      currentLng = lng;
+      document.getElementById('placeName').innerText = name;
+      document.getElementById('coordsText').innerText = `${lat.toFixed(5)}, ${lng.toFixed(5)}`;
+      world.ringsData([{ lat, lng }]);
+      world.pointOfView({ lat, lng, altitude }, 1400);
+      if (window.AndroidBridge) {
+        window.AndroidBridge.updateCoordinates(lat, lng);
+      }
+    }
+
+    function nudge(dLat, dLng) {
+      flyToLocation(currentLat + dLat, currentLng + dLng, document.getElementById('placeName').innerText, world.pointOfView().altitude);
+    }
+
+    async function searchPlace() {
+      const q = document.getElementById('searchInput').value.trim();
+      if (!q) return;
+      const res = await fetch(`https://nominatim.openstreetmap.org/search?format=json&limit=4&q=${encodeURIComponent(q)}`);
+      const data = await res.json();
+      const list = document.getElementById('resultsList');
+      list.innerHTML = '';
+      if (!data.length) { list.style.display = 'none'; return; }
+      data.forEach(item => {
+        const div = document.createElement('div');
+        div.className = 'result-item';
+        div.innerText = item.display_name;
+        div.onclick = () => {
+          list.style.display = 'none';
+          flyToLocation(parseFloat(item.lat), parseFloat(item.lon), item.display_name.split(',')[0], 0.8);
+        };
+        list.appendChild(div);
+      });
+      list.style.display = 'block';
+    }
+
+    function toggleSpoof() {
+      const btn = document.getElementById('spoofBtn');
+      spoofing = !spoofing;
+      if (spoofing) {
+        btn.innerText = 'Stop Spoofing';
+        btn.classList.add('active');
+        if (window.AndroidBridge) window.AndroidBridge.startSpoofing(currentLat, currentLng);
+      } else {
+        btn.innerText = 'Start Spoofing Location';
+        btn.classList.remove('active');
+        if (window.AndroidBridge) window.AndroidBridge.stopSpoofing();
+      }
+    }
+
+    flyToLocation(currentLat, currentLng, 'San Francisco, CA', 1.8);
+  </script>
+</body>
+</html>
